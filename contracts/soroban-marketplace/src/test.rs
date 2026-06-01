@@ -1039,6 +1039,47 @@ fn test_finalize_auction_no_bids() {
 }
 
 #[test]
+fn test_finalize_auction_payout_failure_does_not_strand_lock() {
+    let (env, client, artist, bidder, token_id, contract_id) = setup();
+    client.set_admin(&artist);
+    client.add_token_to_whitelist(&token_id);
+
+    let auction_id = client.create_auction(
+        &artist,
+        &bytes!(&env, 0x516d74657374),
+        &token_id,
+        &1_000_000_i128,
+        &3600_u64,
+        &0u32,
+        &valid_recipients(&env, &artist),
+    );
+
+    env.as_contract(&contract_id, || {
+        let mut auction = crate::storage::load_auction(&env, auction_id).unwrap();
+        auction.highest_bidder = Some(bidder.clone());
+        auction.highest_bid = 100_000_000_001_i128;
+        crate::storage::save_auction(&env, &auction);
+    });
+    env.ledger().with_mut(|l| {
+        l.timestamp += 7200;
+    });
+
+    let failed = client.try_finalize_auction(&bidder, &auction_id);
+    assert!(failed.is_err());
+
+    env.as_contract(&contract_id, || {
+        let mut auction = crate::storage::load_auction(&env, auction_id).unwrap();
+        auction.status = crate::types::AuctionStatus::Active;
+        auction.highest_bid = 1_i128;
+        crate::storage::save_auction(&env, &auction);
+    });
+
+    client.finalize_auction(&bidder, &auction_id);
+    let auction = client.get_auction(&auction_id);
+    assert_eq!(auction.status, crate::types::AuctionStatus::Finalized);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #5)")]
 fn test_finalize_auction_before_expiry_rejects_non_creator() {
     let (env, client, artist, buyer, token_id, _contract_id) = setup();
@@ -1899,6 +1940,21 @@ fn test_buy_artwork_pays_treasury_fee() {
 }
 
 // ── Pause / unpause lifecycle tests (Issue #200) ─────────────
+
+#[test]
+fn test_buy_artwork_payout_failure_does_not_strand_lock() {
+    let (env, client, artist, buyer, token_id, _contract_id) = setup();
+    client.set_admin(&artist);
+    client.add_token_to_whitelist(&token_id);
+
+    let unfunded_buyer = Address::generate(&env);
+    let id = create_test_listing(&env, &client, &artist, &token_id);
+
+    let failed = client.try_buy_artwork(&unfunded_buyer, &id);
+    assert!(failed.is_err());
+
+    assert!(client.buy_artwork(&buyer, &id));
+}
 
 #[test]
 fn test_admin_pause_and_unpause() {

@@ -405,26 +405,27 @@ impl MarketplaceContract {
         }
 
         // Ensure token is still whitelisted at purchase time. If it was removed after listing creation, block the purchase.
-                if !Self::is_token_whitelisted(&env, &listing.token) {
-                    release_listing_lock(&env, listing_id);
-                    panic_with_error!(&env, MarketplaceError::TokenNotWhitelisted);
-                }
-
-                Self::distribute_payout(
-                    &env,
-                    &listing.token,
-                    listing.price,
-                    &listing.original_creator,
-                    listing.royalty_bps,
-                    &listing.artist,
-                    &listing.recipients,
-                    &buyer,
-                    true,
-                );
+        if !Self::is_token_whitelisted(&env, &listing.token) {
+            release_listing_lock(&env, listing_id);
+            panic_with_error!(&env, MarketplaceError::TokenNotWhitelisted);
+        }
 
         listing.status = ListingStatus::Sold;
         listing.owner = Some(buyer.clone());
         save_listing(&env, &listing);
+        release_listing_lock(&env, listing_id);
+
+        Self::distribute_payout(
+            &env,
+            &listing.token,
+            listing.price,
+            &listing.original_creator,
+            listing.royalty_bps,
+            &listing.artist,
+            &listing.recipients,
+            &buyer,
+            true,
+        );
 
         ArtworkSoldEvent {
             listing_id,
@@ -451,8 +452,6 @@ impl MarketplaceContract {
                 }
             }
         }
-
-        release_listing_lock(&env, listing_id);
         true
     }
 
@@ -623,17 +622,6 @@ impl MarketplaceContract {
 
         let (finalized_winner, finalized_amount) =
             if let Some(ref winner) = auction.highest_bidder.clone() {
-                Self::distribute_payout(
-                    &env,
-                    &auction.token,
-                    auction.highest_bid,
-                    &auction.original_creator,
-                    auction.royalty_bps,
-                    &auction.creator,
-                    &auction.recipients,
-                    winner,
-                    false,
-                );
                 auction.status = AuctionStatus::Finalized;
                 (Some(winner.clone()), auction.highest_bid)
             } else {
@@ -643,6 +631,20 @@ impl MarketplaceContract {
 
         save_auction(&env, &auction);
         release_auction_lock(&env, auction_id);
+
+        if let Some(ref winner) = finalized_winner {
+            Self::distribute_payout(
+                &env,
+                &auction.token,
+                auction.highest_bid,
+                &auction.original_creator,
+                auction.royalty_bps,
+                &auction.creator,
+                &auction.recipients,
+                winner,
+                false,
+            );
+        }
 
         AuctionFinalizedEvent {
             auction_id,

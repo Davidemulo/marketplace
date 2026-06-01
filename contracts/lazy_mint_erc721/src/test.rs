@@ -257,6 +257,38 @@ fn test_transfer_with_zero_balance_returns_error() {
 }
 
 #[test]
+fn test_transfer_decrements_sender_balance_once() {
+    let (env, client, creator) = setup_test();
+
+    let pubkey = BytesN::from_array(&env, &[0u8; 32]);
+    let royalty_receiver = Address::generate(&env);
+    client.initialize(
+        &creator,
+        &pubkey,
+        &String::from_str(&env, "Token Name"),
+        &String::from_str(&env, "TKN"),
+        &1000u64,
+        &0u32,
+        &royalty_receiver,
+    );
+
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+
+    env.as_contract(&client.address, || {
+        env.storage().persistent().set(&DataKey::Owner(1), &alice);
+        env.storage()
+            .persistent()
+            .set(&DataKey::BalanceOf(alice.clone()), &2u64);
+    });
+
+    client.transfer(&alice, &bob, &1);
+
+    assert_eq!(client.balance_of(&alice), 1);
+    assert_eq!(client.balance_of(&bob), 1);
+}
+
+#[test]
 fn test_voucher_expired_returns_proper_error() {
     let (env, client, creator) = setup_test();
 

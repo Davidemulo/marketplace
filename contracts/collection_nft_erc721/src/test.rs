@@ -450,6 +450,34 @@ fn burn_removes_token_and_decrements_supply_and_balance() {
 }
 
 #[test]
+fn burn_with_missing_balance_and_supply_defaults_to_zero() {
+    let (env, client, contract_id, _) = setup();
+    let alice = Address::generate(&env);
+    let token_id = 42u64;
+
+    env.as_contract(&contract_id, || {
+        env.storage()
+            .persistent()
+            .set(&DataKey::Owner(token_id), &alice);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Approved(token_id), &alice);
+        env.storage()
+            .persistent()
+            .set(&DataKey::TokenUri(token_id), &String::from_str(&env, "uri"));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::BalanceOf(alice.clone()));
+        env.storage().instance().remove(&DataKey::TotalSupply);
+    });
+
+    client.burn(&alice, &token_id);
+
+    assert_eq!(client.balance_of(&alice), 0);
+    assert_eq!(client.total_supply(), 0);
+}
+
+#[test]
 fn burn_by_non_owner_without_approval_fails() {
     let (env, client, _, _) = setup();
     let alice = Address::generate(&env);
